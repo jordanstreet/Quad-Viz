@@ -779,6 +779,7 @@ function start() {
       updateDrone();
       if (elapsed >= duration) setRunning(false);
     }
+    if (liveSocket?.readyState === WebSocket.OPEN) updateRotors(1, now / 1000);
     if (!videoExport) {
       if (following) updateFollow(1 - Math.exp(-delta * 6));
       else controls.update();
