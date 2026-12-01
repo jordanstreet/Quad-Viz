@@ -39,6 +39,10 @@ Open `dist/quad-viz.html` directly in a browser, or share that single file. It b
 - **Reset** returns the selected flight to the start and restores the default camera angle.
 - The top-right readout shows renderer FPS, elapsed flight time, position, and orientation.
 
+### Export a video
+
+Select a flight and frame the scene. Click **Video** to export the entire trajectory as an H.264 MP4 at 30 FPS, holding the camera at its current position and angle throughout. Export renders at 1080 pixels on the shorter edge, preserves the current aspect ratio, and targets 24 Mbps. Videos include a 0.5-second hold at each endpoint with the rotors spinning. Frames have explicit timestamps beginning at zero. Video export requires WebCodecs and H.264 encoding support, available in supported Chrome and Edge configurations. Keep the tab visible until export finishes. **Cancel** stops the export. Your previous pose, time, and camera are restored afterward with playback paused.
+
 ## Move the quad manually
 
 Open **Pose** and drag a slider or type a value. A valid edit pauses playback and moves or rotates the quad immediately. Scrubbing or resuming playback returns control to the selected flight.

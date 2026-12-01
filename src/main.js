@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildFacility, bayCenterZ } from './facility.js';
@@ -125,6 +126,9 @@ function start() {
   const editor = select('.editor-controls');
   const timeline = select('.timeline');
   const reset = select('#reset');
+  const videoButton = select('#video-export');
+  const videoStatus = select('#video-status');
+  let videoExport = null;
   const poseToggle = select('#pose-toggle');
   const poseForm = select('#pose-form');
   const poseFields = ['x', 'y', 'z', 'roll', 'pitch', 'yaw'].map((name, index) => {
@@ -193,10 +197,7 @@ function start() {
   function updateDrone() {
     const [x, y, z] = sampleFlight(elapsed, root.quaternion);
     root.position.set(y, groundHeight + z, x);
-    const ramp = Math.min(0.5, duration / 2);
-    const spin = ramp ? THREE.MathUtils.smoothstep(elapsed, 0, ramp) *
-      (1 - THREE.MathUtils.smoothstep(elapsed, duration - ramp, duration)) : 0;
-    updateRotors(spin);
+    updateRotors(1);
     slider.value = elapsed;
     const totalTime = duration.toFixed(2);
     const currentTime = elapsed.toFixed(2).padStart(totalTime.length, '0');
@@ -205,9 +206,9 @@ function start() {
     if (!poseForm.hidden) populatePoseForm();
   }
 
-  function updateRotors(spin) {
+  function updateRotors(spin, time = elapsed) {
     for (const { rotor, blades, disc, direction } of rotors) {
-      rotor.rotation.y = direction * elapsed * 79 * spin;
+      rotor.rotation.y = direction * time * 79 * spin;
       blades.visible = spin < 0.85;
       disc.material.opacity = 0.15 * spin;
       disc.visible = spin > 0;
@@ -278,6 +279,7 @@ function start() {
     socket?.close();
     liveUrl.disabled = reset.disabled = editor.inert = timeline.hidden = false;
     play.disabled = duration === 0;
+    videoButton.disabled = duration === 0;
     liveConnect.textContent = 'Connect';
     liveConnect.title = 'Connect to the telemetry server';
     liveStatus.textContent = message;
@@ -300,6 +302,7 @@ function start() {
     seekFlight(elapsed);
     updateRotors(0);
     liveSocket = socket;
+    videoButton.disabled = true;
     liveUrl.disabled = reset.disabled = play.disabled = editor.inert = timeline.hidden = true;
     liveConnect.textContent = 'Disconnect';
     liveConnect.title = 'Disconnect from the telemetry server';
@@ -395,6 +398,7 @@ function start() {
     duration = activeFlight.keyframes.at(-1).time;
     slider.max = duration;
     play.disabled = slider.disabled = duration === 0;
+    videoButton.disabled = duration === 0;
     seekFlight(time);
     renderFlightEditor();
   }
@@ -601,7 +605,138 @@ function start() {
   });
   slider.addEventListener('input', () => seekFlight(Number(slider.value)));
 
+  videoButton.addEventListener('click', async () => {
+    if (videoExport) {
+      videoExport.canceled = true;
+      return;
+    }
+    videoStatus.hidden = false;
+    if (!window.VideoEncoder || !window.VideoFrame) {
+      videoStatus.textContent = 'MP4 export requires WebCodecs support. Try Chrome or Edge.';
+      return;
+    }
+    const saved = {
+      elapsed, manualPose, manualAngles: [...manualAngles],
+      position: root.position.clone(), rotation: root.quaternion.clone(),
+      camera: camera.position.clone(), target: controls.target.clone(),
+    };
+    const recording = { canceled: false };
+    videoExport = recording;
+    const flightDuration = duration;
+    const name = activeFlight.name;
+    let encoder;
+    let failure;
+    try {
+      seekFlight(0);
+      camera.position.copy(saved.camera);
+      controls.target.copy(saved.target);
+      camera.lookAt(controls.target);
+      controls.enabled = false;
+      editor.inert = slider.disabled = reset.disabled = play.disabled = followButton.disabled = liveToggle.disabled = true;
+      liveForm.inert = true;
+      viewport.style.pointerEvents = 'none';
+      videoButton.lastChild.textContent = 'Cancel';
+      videoButton.title = 'Cancel video export';
+
+      const exportSize = { width: 0, height: 0 };
+      const aspect = renderer.domElement.width / renderer.domElement.height;
+      // Render at native export resolution instead of enlarging captured frames.
+      if (aspect >= 1) {
+        exportSize.height = 1080;
+        exportSize.width = Math.round(1080 * aspect / 2) * 2;
+      } else {
+        exportSize.width = 1080;
+        exportSize.height = Math.round(1080 / aspect / 2) * 2;
+      }
+      renderer.setPixelRatio(1);
+      renderer.setSize(exportSize.width, exportSize.height, false);
+      const config = {
+        codec: 'avc1.640034', width: exportSize.width, height: exportSize.height,
+        bitrate: 24_000_000, framerate: 30, avc: { format: 'avc' },
+      };
+      const support = await VideoEncoder.isConfigSupported(config);
+      if (!support.supported) throw new Error('This browser cannot encode H.264 at the export resolution. Try another browser or a less extreme window aspect ratio.');
+      const target = new ArrayBufferTarget();
+      const muxer = new Muxer({
+        target, video: { codec: 'avc', width: exportSize.width, height: exportSize.height },
+        fastStart: 'in-memory',
+      });
+      encoder = new VideoEncoder({
+        output: (chunk, metadata) => {
+          try { muxer.addVideoChunk(chunk, metadata); }
+          catch (cause) { failure = cause; }
+        },
+        error: cause => { failure = cause; },
+      });
+      encoder.configure(support.config);
+      const padding = 0.5;
+      const videoDuration = flightDuration + 2 * padding;
+      const totalFrames = Math.ceil(videoDuration * 30);
+      for (let index = 0; index < totalFrames; index++) {
+        if (recording.canceled) break;
+        if (failure) throw failure;
+        const videoTime = index / 30;
+        elapsed = THREE.MathUtils.clamp(videoTime - padding, 0, flightDuration);
+        updateDrone();
+        updateRotors(1, videoTime);
+        renderer.render(scene, camera);
+        const timestamp = Math.round(index * 1_000_000 / 30);
+        const endTime = Math.round(Math.min((index + 1) / 30, videoDuration) * 1_000_000);
+        const frame = new VideoFrame(renderer.domElement, { timestamp, duration: endTime - timestamp });
+        try { encoder.encode(frame, { keyFrame: index % 60 === 0 }); }
+        finally { frame.close(); }
+        videoStatus.textContent = 'Exporting MP4… ' + Math.round((index + 1) / totalFrames * 100) + '%';
+        if (encoder.encodeQueueSize >= 4) await encoder.flush();
+        if (index % 3 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      if (recording.canceled) {
+        videoStatus.textContent = 'Video export canceled.';
+        return;
+      }
+      await encoder.flush();
+      if (failure) throw failure;
+      muxer.finalize();
+      const url = URL.createObjectURL(new Blob([target.buffer], { type: 'video/mp4' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = (name.replace(/[<>:"/\\|?*]/g, '-').replace(/[. ]+$/, '') || 'flight') + '.mp4';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      videoStatus.textContent = '';
+      videoStatus.hidden = true;
+    } catch (cause) {
+      videoStatus.textContent = 'Video export failed. ' + cause.message;
+    } finally {
+      if (encoder && encoder.state !== 'closed') encoder.close();
+      videoExport = null;
+      elapsed = saved.elapsed;
+      manualPose = saved.manualPose;
+      manualAngles = saved.manualAngles;
+      updateDrone();
+      if (manualPose) {
+        root.position.copy(saved.position);
+        root.quaternion.copy(saved.rotation);
+        updateRotors(0);
+        updatePositionReadout();
+        if (!poseForm.hidden) populatePoseForm();
+      }
+      camera.position.copy(saved.camera);
+      controls.target.copy(saved.target);
+      camera.lookAt(controls.target);
+      controls.enabled = !following;
+      editor.inert = reset.disabled = followButton.disabled = liveToggle.disabled = liveForm.inert = false;
+      play.disabled = slider.disabled = videoButton.disabled = duration === 0;
+      videoButton.lastChild.textContent = 'Video';
+      videoButton.title = 'Export the selected flight as a video';
+      viewport.style.pointerEvents = '';
+      setRunning(false);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+      resize();
+    }
+  });
+
   function resize() {
+    if (videoExport) return;
     const { clientWidth, clientHeight } = viewport;
     camera.aspect = clientWidth / Math.max(clientHeight, 1);
     camera.fov = camera.aspect < 0.9 ? 60 : 46;
@@ -616,6 +751,7 @@ function start() {
   let fpsSampleStart = null;
   let framesRendered = 0;
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden && videoExport) videoExport.canceled = true;
     fpsSampleStart = null;
     framesRendered = 0;
   });
@@ -636,8 +772,10 @@ function start() {
       updateDrone();
       if (elapsed >= duration) setRunning(false);
     }
-    if (following) updateFollow(1 - Math.exp(-delta * 6));
-    else controls.update();
+    if (!videoExport) {
+      if (following) updateFollow(1 - Math.exp(-delta * 6));
+      else controls.update();
+    }
     renderer.render(scene, camera);
     if (fpsSampleStart === null) {
       fpsSampleStart = now;

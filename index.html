@@ -110,7 +110,9 @@ YAW      0.00 °</span>
           <button id="play" class="primary" type="button" title="Run the selected flight"><span class="flight-icon icon-play" aria-hidden="true"></span><span id="play-label">Run flight</span></button>
           <button id="reset" aria-label="Reset scene" title="Reset scene"><span class="flight-icon icon-reset" aria-hidden="true"></span>Reset</button>
           <button id="live-toggle" type="button" title="Open live telemetry controls" aria-expanded="false" aria-controls="live-form"><span class="flight-icon icon-live" aria-hidden="true"></span>Live</button>
+          <button id="video-export" type="button" title="Export the selected flight as a video"><span class="flight-icon icon-video" aria-hidden="true"></span>Video</button>
         </div>
+        <p id="video-status" class="pose-note" role="status" hidden></p>
         <form id="live-form" hidden>
           <div class="flight-row live-row">
             <label for="live-url">WebSocket URL</label>

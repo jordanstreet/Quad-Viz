@@ -50,6 +50,18 @@ h1 span { color: var(--amber); }
 #play { width: 110px; }
 .toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .toolbar .flight-icon { flex: none; }
+.icon-video {
+  width: 18px; height: 16px;
+  border: 1.5px solid currentColor; border-radius: 2px;
+  background:
+    repeating-linear-gradient(to bottom, currentColor 0 2px, transparent 2px 4px) 1px 1px / 2px 12px no-repeat,
+    repeating-linear-gradient(to bottom, currentColor 0 2px, transparent 2px 4px) right 1px top 1px / 2px 12px no-repeat;
+}
+.icon-video::before { top: 3px; left: 7px; width: 1.5px; height: 7px; background: currentColor; }
+.icon-video::after {
+  top: 6px; left: 5px; width: 5.5px; height: 5.5px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
 button {
   min-height: var(--control-height); padding: 0 12px; border: 1px solid #cbd0bc3d; border-radius: 6px;
   color: var(--ink); background: #202925; font: 600 13px/1 'Segoe UI', system-ui, sans-serif; cursor: pointer;
