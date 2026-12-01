@@ -253,7 +253,14 @@ function start() {
     camera.lookAt(controls.target);
   }
 
+  let playbackStartedAt = 0;
+  let playbackStartTime = 0;
+
   function setRunning(value) {
+    if (value && !running) {
+      playbackStartedAt = performance.now();
+      playbackStartTime = elapsed;
+    }
     running = value;
     playLabel.textContent = running ? 'Pause' : elapsed > 0 && elapsed < duration ? 'Resume' : 'Run flight';
     play.title = running ? 'Pause playback' : playLabel.textContent === 'Resume' ? 'Resume playback' : 'Run the selected flight';
@@ -768,7 +775,7 @@ function start() {
       if (!poseForm.hidden) populatePoseForm([...livePose.position, ...livePose.orientation]);
       if (liveStatus.textContent !== 'Streaming') liveStatus.textContent = 'Streaming';
     } else if (running) {
-      elapsed = Math.min(duration, elapsed + delta);
+      elapsed = Math.min(duration, playbackStartTime + (now - playbackStartedAt) / 1000);
       updateDrone();
       if (elapsed >= duration) setRunning(false);
     }
